@@ -20,6 +20,8 @@ package asyncbase
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -151,16 +153,21 @@ func (c *Client) Pull(ctx context.Context, queueName string, opts PullOptions) (
 	if opts.Group == "" {
 		return nil, &Error{Code: "QUEUE_NAME_INVALID", Message: "PullOptions.Group is required"}
 	}
+	if opts.Consumer == "" {
+		// Auto-generate a stable consumer id per call so heartbeat/nack target
+		// the same consumer that pulled.
+		b := make([]byte, 4)
+		_, _ = rand.Read(b)
+		opts.Consumer = "c-" + hex.EncodeToString(b)
+	}
 	q := url.Values{}
 	q.Set("group", opts.Group)
-	if opts.Consumer != "" {
-		q.Set("consumer", opts.Consumer)
-	}
+	q.Set("consumer", opts.Consumer)
 	if opts.BatchSize > 0 {
-		q.Set("batch_size", strconv.Itoa(opts.BatchSize))
+		q.Set("limit", strconv.Itoa(opts.BatchSize))
 	}
 	if opts.WaitSeconds > 0 {
-		q.Set("wait_seconds", strconv.Itoa(opts.WaitSeconds))
+		q.Set("wait", strconv.Itoa(opts.WaitSeconds))
 	}
 	if opts.VisibilitySeconds > 0 {
 		q.Set("visibility_seconds", strconv.Itoa(opts.VisibilitySeconds))
@@ -173,9 +180,13 @@ func (c *Client) Pull(ctx context.Context, queueName string, opts PullOptions) (
 	if err := c.do(ctx, "GET", path, nil, nil, &out); err != nil {
 		return nil, err
 	}
+	// API response doesn't echo group/consumer — bind them from the pull args
+	// so Ack/Nack/Heartbeat know where to target.
 	for i := range out.Messages {
 		out.Messages[i].client = c
 		out.Messages[i].queueName = queueName
+		out.Messages[i].Group = opts.Group
+		out.Messages[i].Consumer = opts.Consumer
 	}
 	return out.Messages, nil
 }
@@ -231,9 +242,8 @@ type AckResponse struct {
 // Ack acknowledges a message by id + group.
 func (c *Client) Ack(ctx context.Context, queueName, messageID, group string) (*AckResponse, error) {
 	var out AckResponse
-	body := map[string]any{"group": group}
-	path := "/v1/queues/" + url.PathEscape(queueName) + "/messages/" + url.PathEscape(messageID) + "/ack"
-	return &out, c.do(ctx, "POST", path, nil, body, &out)
+	path := "/v1/queues/" + url.PathEscape(queueName) + "/messages/" + url.PathEscape(messageID) + "/ack?group=" + url.QueryEscape(group)
+	return &out, c.do(ctx, "POST", path, nil, nil, &out)
 }
 
 // NackResponse — negative ack: retry with backoff or DLQ.
@@ -257,13 +267,14 @@ type NackOptions struct {
 // Nack marks a message as failed; API applies exponential backoff or moves
 // it to the DLQ based on the configured retry limit.
 func (c *Client) Nack(ctx context.Context, queueName, messageID string, opts NackOptions) (*NackResponse, error) {
-	body := map[string]any{"group": opts.Group}
+	q := url.Values{}
+	q.Set("group", opts.Group)
 	if opts.Attempt > 0 {
-		body["attempt"] = opts.Attempt
+		q.Set("attempt", strconv.Itoa(opts.Attempt))
 	}
 	var out NackResponse
-	path := "/v1/queues/" + url.PathEscape(queueName) + "/messages/" + url.PathEscape(messageID) + "/nack"
-	return &out, c.do(ctx, "POST", path, nil, body, &out)
+	path := "/v1/queues/" + url.PathEscape(queueName) + "/messages/" + url.PathEscape(messageID) + "/nack?" + q.Encode()
+	return &out, c.do(ctx, "POST", path, nil, nil, &out)
 }
 
 // HeartbeatResponse — the server extended this message's visibility timeout.
@@ -277,10 +288,12 @@ type HeartbeatResponse struct {
 // Heartbeat extends a message's visibility timeout. Call this in long-running
 // handlers so XAUTOCLAIM doesn't reclaim the message to another consumer.
 func (c *Client) Heartbeat(ctx context.Context, queueName, messageID, group, consumer string) (*HeartbeatResponse, error) {
-	body := map[string]any{"group": group, "consumer": consumer}
+	q := url.Values{}
+	q.Set("group", group)
+	q.Set("consumer", consumer)
 	var out HeartbeatResponse
-	path := "/v1/queues/" + url.PathEscape(queueName) + "/messages/" + url.PathEscape(messageID) + "/heartbeat"
-	return &out, c.do(ctx, "POST", path, nil, body, &out)
+	path := "/v1/queues/" + url.PathEscape(queueName) + "/messages/" + url.PathEscape(messageID) + "/heartbeat?" + q.Encode()
+	return &out, c.do(ctx, "POST", path, nil, nil, &out)
 }
 
 // ─── Message-bound convenience methods ────────────────────────────────────
