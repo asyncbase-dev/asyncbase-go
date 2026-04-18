@@ -4,7 +4,7 @@ Official Go SDK for [AsyncBase](https://asyncbase.dev) — Redis-grade queues
 with Supabase-grade DX.
 
 ```bash
-go get github.com/asyncbase/asyncbase-go
+go get github.com/asyncbase-dev/asyncbase-go
 ```
 
 ## Quickstart
@@ -18,7 +18,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/asyncbase/asyncbase-go/asyncbase"
+	"github.com/asyncbase-dev/asyncbase-go/asyncbase"
 )
 
 func main() {

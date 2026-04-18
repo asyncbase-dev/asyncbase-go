@@ -15,7 +15,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/asyncbase/asyncbase-go/asyncbase"
+	"github.com/asyncbase-dev/asyncbase-go/asyncbase"
 )
 
 func main() {

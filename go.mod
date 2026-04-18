@@ -1,3 +1,3 @@
-module github.com/asyncbase/asyncbase-go
+module github.com/asyncbase-dev/asyncbase-go
 
 go 1.22
